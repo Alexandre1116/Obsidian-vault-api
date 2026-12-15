@@ -21760,6 +21760,36 @@ function childEnvironment(env = process.env) {
   return out;
 }
 
+// src/request-guard.ts
+var LOOPBACK_HOSTS = /* @__PURE__ */ new Set(["127.0.0.1", "localhost", "[::1]"]);
+function hostnameOf(host) {
+  const h = host.trim().toLowerCase();
+  if (h.startsWith("[")) {
+    const end = h.indexOf("]");
+    return end === -1 ? "" : h.slice(0, end + 1);
+  }
+  return h.split(":")[0];
+}
+function isAllowedHost(host, port) {
+  if (!host) return false;
+  const name = hostnameOf(host);
+  if (!LOOPBACK_HOSTS.has(name)) return false;
+  const rest = host.trim().slice(name.length);
+  if (rest === "") return port === 80;
+  return rest === `:${port}`;
+}
+function isAllowedOrigin(origin) {
+  if (origin === void 0) return true;
+  let url;
+  try {
+    url = new URL(origin);
+  } catch {
+    return false;
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return false;
+  return LOOPBACK_HOSTS.has(url.hostname.toLowerCase());
+}
+
 // src/mcp-server.ts
 var SSE_KEEPALIVE_MS = 15e3;
 var MAX_B64_LEN = Math.ceil(MAX_BINARY_BYTES * 4 / 3) + 4;
@@ -21793,7 +21823,7 @@ var VaultMcpServer = class {
   // ── create a fresh Server instance per SSE connection ────────────────────
   createMcpInstance() {
     const mcp = new Server(
-      { name: "obsidian-vault", version: "1.3.0" },
+      { name: "obsidian-vault", version: "1.3.1" },
       { capabilities: { tools: {} } }
     );
     this.registerTools(mcp);
@@ -22194,7 +22224,16 @@ ${error2.message}
     return url.searchParams.get("key") === this.apiKey;
   }
   async handleRequest(req, res) {
-    res.setHeader("Access-Control-Allow-Origin", "*");
+    const origin = req.headers.origin;
+    if (!isAllowedHost(req.headers.host, this.port) || !isAllowedOrigin(origin)) {
+      res.writeHead(403, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "Forbidden: only loopback hosts and origins are allowed" }));
+      return;
+    }
+    if (origin) {
+      res.setHeader("Access-Control-Allow-Origin", origin);
+      res.setHeader("Vary", "Origin");
+    }
     res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-Api-Key");
     if (req.method === "OPTIONS") {
       res.writeHead(204);
@@ -22204,7 +22243,7 @@ ${error2.message}
     const url = new URL(req.url ?? "/", `http://127.0.0.1:${this.port}`);
     if (url.pathname === "/health") {
       res.writeHead(200, { "Content-Type": "application/json" });
-      const body = { status: "ok", version: "1.3.0" };
+      const body = { status: "ok", version: "1.3.1" };
       if (this.authed(req)) {
         body.vault = this.app.vault.getName();
         body.port = this.port;
@@ -22288,7 +22327,7 @@ ${error2.message}
 };
 
 // src/bridge-source.ts
-var BRIDGE_JS_SOURCE = "#!/usr/bin/env node\n/**\n * bridge.js \u2014 Vault API local stdio bridge\n *\n * Connects Claude Desktop (stdio MCP) to the Obsidian vault-api plugin (HTTP/SSE).\n * All traffic is local \u2014 no external connections, no mcp-remote dependency.\n *\n * Usage: VAULT_API_KEY=<apiKey> node bridge.js <port>\n * Claude Desktop spawns this automatically via claude_desktop_config.json.\n */\n'use strict';\n\nconst http     = require('http');\nconst readline = require('readline');\n\nconst PORT    = parseInt(process.argv[2] ?? '2768', 10);\nconst API_KEY = process.env.VAULT_API_KEY ?? process.argv[3] ?? '';\nconst AUTH    = API_KEY ? { 'x-api-key': API_KEY } : {};\n\nlet sessionId  = null;\nconst msgQueue = [];   // buffer lines that arrive before sessionId is known\n\n// \u2500\u2500 SSE client \u2014 connect to /sse and listen for server messages \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\nfunction connectSse() {\n  // The key travels only in the X-Api-Key header, never in the URL.\n  const ssePath = '/sse';\n\n  const req = http.get(\n    {\n      hostname : '127.0.0.1',\n      port     : PORT,\n      path     : ssePath,\n      headers  : { ...AUTH, Accept: 'text/event-stream' },\n    },\n    (res) => {\n      if (res.statusCode !== 200) {\n        stderr(`SSE connect failed: HTTP ${res.statusCode}` +\n          (res.statusCode === 401 ? ' \u2014 wrong API key. Regenerate in Obsidian and click Connect Claude again.' : ''));\n        process.exit(1);\n      }\n\n      res.setEncoding('utf8');\n      let buf = '', eventType = '';\n\n      res.on('data', chunk => {\n        buf += chunk;\n        const lines = buf.split('\\n');\n        buf = lines.pop() ?? '';\n\n        for (const raw of lines) {\n          const line = raw.trimEnd();\n\n          // blank line = end of SSE event block\n          if (!line) { eventType = ''; continue; }\n\n          // \"event: endpoint\" or \"event: message\"\n          if (line.startsWith('event:')) { eventType = line.slice(6).trim(); continue; }\n\n          // ignore SSE comments (\": ping\")\n          if (!line.startsWith('data:')) continue;\n\n          const data = line.slice(5).trim();\n\n          if (eventType === 'endpoint') {\n            // Server sends the POST endpoint: \"/message?sessionId=XYZ\"\n            const m = data.match(/sessionId=([^&\\s]+)/);\n            if (m) {\n              sessionId = m[1];\n              stderr(`Connected \u2014 sessionId=${sessionId}`);\n              // flush any messages that arrived before the session was ready\n              while (msgQueue.length) postToServer(msgQueue.shift());\n            }\n          } else {\n            // MCP JSON-RPC from Obsidian \u2192 forward to Claude Desktop via stdout\n            process.stdout.write(data + '\\n');\n          }\n        }\n      });\n\n      res.on('end',   () => { stderr('SSE stream ended \u2014 is Obsidian open?'); process.exit(0); });\n      res.on('error', e  => { stderr(`SSE read error: ${e.message}`);          process.exit(1); });\n    }\n  );\n\n  req.on('error', e => {\n    stderr(`Cannot reach Obsidian plugin at port ${PORT}: ${e.message}`);\n    stderr('Make sure Obsidian is open and the Vault API plugin is enabled and running.');\n    process.exit(1);\n  });\n}\n\n// \u2500\u2500 POST a JSON-RPC line to /message?sessionId= \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\nfunction postToServer(line) {\n  const buf = Buffer.from(line, 'utf8');\n  const req = http.request(\n    {\n      hostname : '127.0.0.1',\n      port     : PORT,\n      path     : `/message?sessionId=${sessionId}`,\n      method   : 'POST',\n      headers  : {\n        ...AUTH,\n        'Content-Type'  : 'application/json',\n        'Content-Length': buf.length,\n      },\n    },\n    res => {\n      res.resume();   // MCP responses arrive via SSE stream, not here\n      // Log non-200 responses for debugging\n      if (res.statusCode && res.statusCode >= 400) {\n        let body = '';\n        res.on('data', chunk => { body += chunk; });\n        res.on('end', () => {\n          stderr(`POST /message returned ${res.statusCode}: ${body.slice(0, 200)}`);\n        });\n      }\n    }\n  );\n  req.on('error', e => stderr(`POST error: ${e.message}`));\n  req.end(buf);\n}\n\n// \u2500\u2500 stdin \u2192 server \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\nconst rl = readline.createInterface({ input: process.stdin, terminal: false });\n\nrl.on('line', line => {\n  if (!line.trim()) return;\n  if (sessionId) postToServer(line);\n  else           msgQueue.push(line);   // buffer until session is ready\n});\n\nrl.on('close', () => process.exit(0));\n\n// \u2500\u2500 helpers \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\nfunction stderr(msg) { process.stderr.write(`[vault-bridge] ${msg}\\n`); }\n\n// \u2500\u2500 start \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\nstderr(`Starting \u2014 connecting to port ${PORT}\u2026`);\nconnectSse();\n";
+var BRIDGE_JS_SOURCE = "#!/usr/bin/env node\n/**\n * bridge.js \u2014 Vault API local stdio bridge\n *\n * Connects Claude Desktop (stdio MCP) to the Obsidian vault-api plugin (HTTP/SSE).\n * All traffic is local \u2014 no external connections, no mcp-remote dependency.\n *\n * Usage: VAULT_API_KEY=<apiKey> node bridge.js <port>\n * Claude Desktop spawns this automatically via claude_desktop_config.json.\n */\n'use strict';\n\nconst http     = require('http');\nconst readline = require('readline');\n\nconst PORT    = parseInt(process.argv[2] ?? '2768', 10);\n// The key comes only from the environment. A key passed as an argument would be\n// visible to every user in the process list.\nif (process.argv[3]) {\n  process.stderr.write('[vault-bridge] A key passed as an argument is no longer accepted. Set the VAULT_API_KEY environment variable and reconnect the client from the plugin settings.\\n');\n  process.exit(1);\n}\nconst API_KEY = process.env.VAULT_API_KEY ?? '';\nconst AUTH    = API_KEY ? { 'x-api-key': API_KEY } : {};\n\nlet sessionId  = null;\nconst msgQueue = [];   // buffer lines that arrive before sessionId is known\n\n// \u2500\u2500 SSE client \u2014 connect to /sse and listen for server messages \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\nfunction connectSse() {\n  // The key travels only in the X-Api-Key header, never in the URL.\n  const ssePath = '/sse';\n\n  const req = http.get(\n    {\n      hostname : '127.0.0.1',\n      port     : PORT,\n      path     : ssePath,\n      headers  : { ...AUTH, Accept: 'text/event-stream' },\n    },\n    (res) => {\n      if (res.statusCode !== 200) {\n        stderr(`SSE connect failed: HTTP ${res.statusCode}` +\n          (res.statusCode === 401 ? ' \u2014 wrong API key. Regenerate in Obsidian and click Connect Claude again.' : ''));\n        process.exit(1);\n      }\n\n      res.setEncoding('utf8');\n      let buf = '', eventType = '';\n\n      res.on('data', chunk => {\n        buf += chunk;\n        const lines = buf.split('\\n');\n        buf = lines.pop() ?? '';\n\n        for (const raw of lines) {\n          const line = raw.trimEnd();\n\n          // blank line = end of SSE event block\n          if (!line) { eventType = ''; continue; }\n\n          // \"event: endpoint\" or \"event: message\"\n          if (line.startsWith('event:')) { eventType = line.slice(6).trim(); continue; }\n\n          // ignore SSE comments (\": ping\")\n          if (!line.startsWith('data:')) continue;\n\n          const data = line.slice(5).trim();\n\n          if (eventType === 'endpoint') {\n            // Server sends the POST endpoint: \"/message?sessionId=XYZ\"\n            const m = data.match(/sessionId=([^&\\s]+)/);\n            if (m) {\n              sessionId = m[1];\n              stderr(`Connected \u2014 sessionId=${sessionId}`);\n              // flush any messages that arrived before the session was ready\n              while (msgQueue.length) postToServer(msgQueue.shift());\n            }\n          } else {\n            // MCP JSON-RPC from Obsidian \u2192 forward to Claude Desktop via stdout\n            process.stdout.write(data + '\\n');\n          }\n        }\n      });\n\n      res.on('end',   () => { stderr('SSE stream ended \u2014 is Obsidian open?'); process.exit(0); });\n      res.on('error', e  => { stderr(`SSE read error: ${e.message}`);          process.exit(1); });\n    }\n  );\n\n  req.on('error', e => {\n    stderr(`Cannot reach Obsidian plugin at port ${PORT}: ${e.message}`);\n    stderr('Make sure Obsidian is open and the Vault API plugin is enabled and running.');\n    process.exit(1);\n  });\n}\n\n// \u2500\u2500 POST a JSON-RPC line to /message?sessionId= \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\nfunction postToServer(line) {\n  const buf = Buffer.from(line, 'utf8');\n  const req = http.request(\n    {\n      hostname : '127.0.0.1',\n      port     : PORT,\n      path     : `/message?sessionId=${sessionId}`,\n      method   : 'POST',\n      headers  : {\n        ...AUTH,\n        'Content-Type'  : 'application/json',\n        'Content-Length': buf.length,\n      },\n    },\n    res => {\n      res.resume();   // MCP responses arrive via SSE stream, not here\n      // Log non-200 responses for debugging\n      if (res.statusCode && res.statusCode >= 400) {\n        let body = '';\n        res.on('data', chunk => { body += chunk; });\n        res.on('end', () => {\n          stderr(`POST /message returned ${res.statusCode}: ${body.slice(0, 200)}`);\n        });\n      }\n    }\n  );\n  req.on('error', e => stderr(`POST error: ${e.message}`));\n  req.end(buf);\n}\n\n// \u2500\u2500 stdin \u2192 server \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\nconst rl = readline.createInterface({ input: process.stdin, terminal: false });\n\nrl.on('line', line => {\n  if (!line.trim()) return;\n  if (sessionId) postToServer(line);\n  else           msgQueue.push(line);   // buffer until session is ready\n});\n\nrl.on('close', () => process.exit(0));\n\n// \u2500\u2500 helpers \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\nfunction stderr(msg) { process.stderr.write(`[vault-bridge] ${msg}\\n`); }\n\n// \u2500\u2500 start \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\nstderr(`Starting \u2014 connecting to port ${PORT}\u2026`);\nconnectSse();\n";
 
 // src/client-config.ts
 var desiredServer = (bridgePath, port, apiKey, nodeExecutable) => ({
@@ -22729,7 +22768,14 @@ var SettingsTab = class extends import_obsidian2.PluginSettingTab {
         await this.plugin.saveSettings();
       }
     }));
-    new import_obsidian2.Setting(containerEl).setName("API Key").setDesc("Auto-generated. Regenerating requires reconnecting each configured client.").addText((t) => t.setValue(this.plugin.settings.apiKey).inputEl.setAttribute("readonly", "true")).addButton((b) => b.setButtonText("Regenerate").setWarning().onClick(async () => {
+    new import_obsidian2.Setting(containerEl).setName("API Key").setDesc("Auto-generated. Regenerating requires reconnecting each configured client.").addText((t) => {
+      t.setValue(this.plugin.settings.apiKey);
+      t.inputEl.setAttribute("readonly", "true");
+      t.inputEl.type = "password";
+    }).addButton((b) => b.setButtonText("Copy key").onClick(async () => {
+      await navigator.clipboard.writeText(this.plugin.settings.apiKey);
+      new import_obsidian2.Notice("API key copied.");
+    })).addButton((b) => b.setButtonText("Regenerate").setWarning().onClick(async () => {
       this.plugin.settings.apiKey = generateKey();
       await this.plugin.saveSettings();
       await this.plugin.restartServer();
@@ -22745,9 +22791,9 @@ var SettingsTab = class extends import_obsidian2.PluginSettingTab {
     }));
     const box = containerEl.createEl("div");
     box.style.cssText = "margin-top:16px;padding:12px;background:var(--background-secondary);border-radius:6px;font-family:var(--font-monospace);font-size:0.82em;word-break:break-all;";
-    box.createEl("div", { text: `MCP URL: http://127.0.0.1:${this.plugin.settings.port}/sse?key=${this.plugin.settings.apiKey}` });
+    box.createEl("div", { text: `MCP URL: http://127.0.0.1:${this.plugin.settings.port}/sse` });
     box.createEl("div", {
-      text: "Tip: you can also authenticate via the X-Api-Key request header instead of the ?key= query parameter.",
+      text: "Send the API key in the X-Api-Key request header. Use the Copy key button above. Clients that cannot set headers can append ?key=<key> to the URL.",
       attr: { style: "margin-top:6px;opacity:0.65;font-family:var(--font-text);font-size:0.9em;" }
     });
     const link = containerEl.createEl("a", {

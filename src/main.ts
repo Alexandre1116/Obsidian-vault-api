@@ -476,7 +476,15 @@ class SettingsTab extends PluginSettingTab {
     new Setting(containerEl)
       .setName("API Key")
       .setDesc("Auto-generated. Regenerating requires reconnecting each configured client.")
-      .addText(t => t.setValue(this.plugin.settings.apiKey).inputEl.setAttribute("readonly", "true"))
+      .addText(t => {
+        t.setValue(this.plugin.settings.apiKey);
+        t.inputEl.setAttribute("readonly", "true");
+        t.inputEl.type = "password";   // hidden by default so screenshots do not leak it
+      })
+      .addButton(b => b.setButtonText("Copy key").onClick(async () => {
+        await navigator.clipboard.writeText(this.plugin.settings.apiKey);
+        new Notice("API key copied.");
+      }))
       .addButton(b => b.setButtonText("Regenerate").setWarning().onClick(async () => {
         this.plugin.settings.apiKey = generateKey();
         await this.plugin.saveSettings();
@@ -499,9 +507,9 @@ class SettingsTab extends PluginSettingTab {
     const box = containerEl.createEl("div");
     box.style.cssText = "margin-top:16px;padding:12px;background:var(--background-secondary);border-radius:6px;" +
                         "font-family:var(--font-monospace);font-size:0.82em;word-break:break-all;";
-    box.createEl("div", { text: `MCP URL: http://127.0.0.1:${this.plugin.settings.port}/sse?key=${this.plugin.settings.apiKey}` });
+    box.createEl("div", { text: `MCP URL: http://127.0.0.1:${this.plugin.settings.port}/sse` });
     box.createEl("div", {
-      text: "Tip: you can also authenticate via the X-Api-Key request header instead of the ?key= query parameter.",
+      text: "Send the API key in the X-Api-Key request header. Use the Copy key button above. Clients that cannot set headers can append ?key=<key> to the URL.",
       attr: { style: "margin-top:6px;opacity:0.65;font-family:var(--font-text);font-size:0.9em;" },
     });
 

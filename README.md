@@ -2,10 +2,10 @@
 
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-ffdd00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/alexandre1116)
 [![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/License-CC%20BY--NC--SA%204.0-lightgrey.svg)](https://creativecommons.org/licenses/by-nc-sa/4.0/)
-[![Version](https://img.shields.io/badge/version-1.3.0-blue)](https://github.com/Alexandre1116/Obsidian-vault-api/releases)
-[![Obsidian](https://img.shields.io/badge/Obsidian-1.0%2B-purple)](https://obsidian.md)
+[![Version](https://img.shields.io/badge/version-1.3.1-blue)](https://github.com/Alexandre1116/Obsidian-vault-api/releases)
+[![Obsidian](https://img.shields.io/badge/Obsidian-1.4.4%2B-purple)](https://obsidian.md)
 
-> v1.3.0 adds separate CLI and app targets for Claude, ChatGPT app / Codex, and Google Antigravity.
+> v1.3.1 hardens the local server and requires Obsidian 1.4.4 or newer. v1.3.0 added separate CLI and app targets for Claude, ChatGPT app / Codex, and Google Antigravity.
 
 Vault API runs a local [Model Context Protocol](https://modelcontextprotocol.io/) server inside Obsidian. MCP clients can read, write, search, and manage files in the open vault through HTTP and Server-Sent Events (SSE).
 
@@ -17,7 +17,7 @@ Use this plugin when Obsidian is open on your desktop. For an always-on server, 
 
 ## Requirements
 
-- Obsidian desktop 1.0 or newer. This plugin is desktop-only.
+- Obsidian desktop 1.4.4 or newer. This plugin is desktop-only.
 - An MCP client such as Claude, ChatGPT app / Codex, Google Antigravity, LM Studio, Ollama, or Open WebUI.
 - Node.js 18 or newer for the built-in Claude, ChatGPT app / Codex, and Google Antigravity bridges. Clients that connect directly over HTTP/SSE do not need Node.js.
 
@@ -110,13 +110,13 @@ The plugin preserves unrelated `mcpServers` entries. Restart Antigravity after c
 
 ### Generic MCP clients
 
-Use the authenticated SSE endpoint:
+Use the SSE endpoint and send the key in the `X-Api-Key` header:
 
 ```text
-http://127.0.0.1:2768/sse?key=<your-api-key>
+http://127.0.0.1:2768/sse
 ```
 
-Clients can send the key in the `X-Api-Key` header instead. The plugin displays the current URL and a public health-check link in its settings. The port and key are configurable.
+Clients that cannot set headers can append `?key=<your-api-key>` to the URL, but query strings can end up in logs, so prefer the header. The settings page hides the key by default and has a Copy key button. It shows the URL without the key, plus a public health-check link. The port and key are configurable.
 
 The complete endpoint and tool reference is in [`docs/API.md`](docs/API.md).
 
@@ -163,6 +163,7 @@ The key is generated locally. If it is regenerated, reconnect every configured c
 ## Security and data access
 
 - The server binds to `127.0.0.1`, not a network interface.
+- Requests whose `Host` header is not loopback (DNS rebinding) or whose `Origin` header is not loopback (a web page in your browser) get `403`. Clients that are not browsers send no `Origin` and are unaffected.
 - Every non-preflight route except the basic `/health` response requires the API key.
 - Vault paths must be relative. Absolute paths, drive letters, null bytes, and `..` traversal are rejected.
 - File access checks the resolved path to prevent symlinks from escaping the vault.
@@ -190,7 +191,13 @@ Maintainer release instructions are in [`docs/RELEASING.md`](docs/RELEASING.md).
 
 ## Changelog
 
-### Unreleased
+### v1.3.1
+
+- Raised the minimum Obsidian version to 1.4.4, which `update_frontmatter` already needed. Older versions can no longer install the plugin instead of failing at runtime.
+- The server rejects requests with a non-loopback `Host` (DNS rebinding) or `Origin` (cross-origin browser pages) with `403`, and CORS now echoes only a loopback origin instead of `*`.
+- The settings page hides the API key by default, adds a Copy key button, and shows the MCP URL without `?key=`.
+- `bridge.js` refuses a key passed as a command-line argument, because arguments are visible in the process list. Use `VAULT_API_KEY`, which the plugin's Connect buttons already set.
+- Fixed an unhandled promise rejection in the tool timeout wrapper when a tool failed.
 
 - Removed the API key from `read_file` image metadata and from the bridge's SSE URL. The bridge sends it only in the `X-Api-Key` header.
 - `run_local_command` no longer uses a shell. The command is tokenized and started with `execFile`, so `;`, `&&`, `||`, `|`, `&`, backticks, `$(…)`, `<` and `>` are literal characters that cannot start a second program. Quoting (`'…'`, `"…"`, `\`) is defined by the plugin so paths containing spaces still work, and an unterminated quote is an error. The child gets a minimal environment, so the API key in the plugin's environment is never inherited.

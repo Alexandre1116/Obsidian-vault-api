@@ -7,7 +7,7 @@ This file is the main working guide for coding agents in this repository. Read i
 Vault API is a desktop-only Obsidian plugin that exposes the current vault as a local Model Context Protocol server. The server runs inside Obsidian and listens on `127.0.0.1`. MCP clients can connect over HTTP and Server-Sent Events, or through the bundled local stdio bridge.
 
 - Current release: `1.3.0`
-- Minimum Obsidian version: `1.0.0`
+- Minimum Obsidian version: `1.4.4`
 - Default port: `2768`
 - License: CC BY-NC-SA 4.0
 - Author: Alexandre Ramos
@@ -175,7 +175,7 @@ This plugin grants local file and command access. Treat changes at the filesyste
 - `run_local_command` never uses a shell: `tokenizeCommand()` in `src/command-policy.ts` produces argv and `execFile()` runs it, so shell metacharacters cannot start a second program. Patterns must match the whole command, a bare name means that command with no arguments, and with a restricted list arguments must stay inside the vault and self-executing flags (`-exec`, `-execdir`, `-ok`, `-delete`, `-fprint`, `-fls`) are rejected. The child gets `childEnvironment()`, never `process.env`, because the plugin process holds the API key. This is confinement of *which program runs*, not a sandbox: an allowlisted program keeps its own capabilities, and `*` means no restriction. Review this handling whenever the code changes.
 - Keep command execution bounded by a 25-second timeout and a 10 MB output buffer.
 - Use Obsidian's system-trash operation for file and folder deletion. Do not add permanent deletion.
-- Never put the API key in logs, error messages, tool results, request URLs built by the plugin or bridge, or process arguments. Client configs must pass it through `VAULT_API_KEY`. The settings UI may show the authenticated local MCP URL for manual client setup.
+- Never put the API key in logs, error messages, tool results, request URLs built by the plugin or bridge, or process arguments. Client configs must pass it through `VAULT_API_KEY`. The settings UI hides the key by default and shows the MCP URL without it. `bridge.js` rejects a key given as an argument. `handleRequest` rejects non-loopback `Host` and `Origin` headers (`src/request-guard.ts`); keep that check first.
 
 Run the specialist review in `.agents/agents/vault-security-reviewer.md` after changing `src/main.ts`, `src/mcp-server.ts`, or `src/vault-tools.ts` in a way that touches these boundaries.
 

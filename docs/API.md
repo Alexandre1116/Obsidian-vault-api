@@ -26,7 +26,7 @@ or:
 ?key=<your-api-key>
 ```
 
-The header is preferable for scripts because query strings can appear in logs. The plugin settings page shows the current key and SSE URL. Regenerating the key invalidates existing client configurations until they are reconnected.
+The header is preferable because query strings can appear in logs. The plugin settings page hides the key by default and has a Copy key button. Requests with a non-loopback `Host` or `Origin` header receive `403`. Regenerating the key invalidates existing client configurations until they are reconnected.
 
 The built-in connectors use these default config paths:
 
@@ -50,13 +50,13 @@ The built-in connectors use these default config paths:
 Example health response without authentication:
 
 ```json
-{"status":"ok","version":"1.3.0"}
+{"status":"ok","version":"1.3.1"}
 ```
 
 Example generic SSE URL:
 
 ```text
-http://127.0.0.1:2768/sse?key=<your-api-key>
+http://127.0.0.1:2768/sse
 ```
 
 ## MCP tools
