@@ -11,6 +11,7 @@ import {
   toolCreateFolder, toolDeleteFolder, toolRenameFolder, toolAppendFile,
 } from "./vault-tools";
 import { checkCommand, childEnvironment, tokenizeCommand } from "./command-policy";
+import { isAllowedHost, isAllowedOrigin } from "./request-guard";
 import { MAX_BINARY_BYTES, validateBase64Payload, validateVaultPath } from "./vault-policy";
 
 // How often to send an SSE keep-alive comment (ms).
@@ -55,7 +56,7 @@ export class VaultMcpServer {
   // ── create a fresh Server instance per SSE connection ────────────────────
   private createMcpInstance(): Server {
     const mcp = new Server(
-      { name: "obsidian-vault", version: "1.3.0" },
+      { name: "obsidian-vault", version: "1.3.1" },
       { capabilities: { tools: {} } }
     );
     this.registerTools(mcp);
@@ -502,7 +503,18 @@ export class VaultMcpServer {
   }
 
   private async handleRequest(req: http.IncomingMessage, res: http.ServerResponse) {
-    res.setHeader("Access-Control-Allow-Origin",  "*");
+    // Reject DNS rebinding (non-loopback Host) and cross-origin browser pages
+    // (non-loopback Origin) before anything else, including /health.
+    const origin = req.headers.origin;
+    if (!isAllowedHost(req.headers.host, this.port) || !isAllowedOrigin(origin)) {
+      res.writeHead(403, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "Forbidden: only loopback hosts and origins are allowed" }));
+      return;
+    }
+    if (origin) {
+      res.setHeader("Access-Control-Allow-Origin", origin);
+      res.setHeader("Vary", "Origin");
+    }
     res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-Api-Key");
 
     if (req.method === "OPTIONS") { res.writeHead(204); res.end(); return; }
@@ -512,7 +524,7 @@ export class VaultMcpServer {
     // ── /health — basic info public; vault details require auth ─────────
     if (url.pathname === "/health") {
       res.writeHead(200, { "Content-Type": "application/json" });
-      const body: Record<string, unknown> = { status: "ok", version: "1.3.0" };
+      const body: Record<string, unknown> = { status: "ok", version: "1.3.1" };
       if (this.authed(req)) {
         body.vault    = this.app.vault.getName();
         body.port     = this.port;

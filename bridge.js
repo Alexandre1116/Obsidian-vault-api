@@ -14,7 +14,13 @@ const http     = require('http');
 const readline = require('readline');
 
 const PORT    = parseInt(process.argv[2] ?? '2768', 10);
-const API_KEY = process.env.VAULT_API_KEY ?? process.argv[3] ?? '';
+// The key comes only from the environment. A key passed as an argument would be
+// visible to every user in the process list.
+if (process.argv[3]) {
+  process.stderr.write('[vault-bridge] A key passed as an argument is no longer accepted. Set the VAULT_API_KEY environment variable and reconnect the client from the plugin settings.\n');
+  process.exit(1);
+}
+const API_KEY = process.env.VAULT_API_KEY ?? '';
 const AUTH    = API_KEY ? { 'x-api-key': API_KEY } : {};
 
 let sessionId  = null;
