@@ -236,8 +236,10 @@ export class VaultMcpServer {
           controller.abort();
           reject(new Error(`Tool timed out after ${ms / 1000} s`));
         }, ms);
-        // Clean up timer if the main promise wins the race
-        promise.finally(() => clearTimeout(timer));
+        // Clean up the timer once the main promise settles. Use then(a, b)
+        // instead of finally(): finally() returns a new promise that rejects
+        // when `promise` rejects, and nothing handles it (unhandled rejection).
+        promise.then(() => clearTimeout(timer), () => clearTimeout(timer));
       });
       return Promise.race([promise, timedOut]);
     };

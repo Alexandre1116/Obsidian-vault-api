@@ -21960,7 +21960,7 @@ var VaultMcpServer = class {
           controller.abort();
           reject(new Error(`Tool timed out after ${ms / 1e3} s`));
         }, ms);
-        promise.finally(() => clearTimeout(timer));
+        promise.then(() => clearTimeout(timer), () => clearTimeout(timer));
       });
       return Promise.race([promise, timedOut]);
     };
