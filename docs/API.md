@@ -1,6 +1,6 @@
 # Vault API reference
 
-This document describes the local HTTP/SSE server and the MCP tools exposed by Vault API 1.3.0.
+This document describes the local HTTP/SSE server and the MCP tools exposed by Vault API 1.3.2.
 
 ## Connection
 
@@ -50,7 +50,7 @@ The built-in connectors use these default config paths:
 Example health response without authentication:
 
 ```json
-{"status":"ok","version":"1.3.1"}
+{"status":"ok","version":"1.3.2"}
 ```
 
 Example generic SSE URL:

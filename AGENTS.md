@@ -6,7 +6,7 @@ This file is the main working guide for coding agents in this repository. Read i
 
 Vault API is a desktop-only Obsidian plugin that exposes the current vault as a local Model Context Protocol server. The server runs inside Obsidian and listens on `127.0.0.1`. MCP clients can connect over HTTP and Server-Sent Events, or through the bundled local stdio bridge.
 
-- Current release: `1.3.0`
+- Current release: `1.3.2`
 - Minimum Obsidian version: `1.4.4`
 - Default port: `2768`
 - License: CC BY-NC-SA 4.0
