@@ -2,10 +2,10 @@
 
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-ffdd00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/alexandre1116)
 [![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/License-CC%20BY--NC--SA%204.0-lightgrey.svg)](https://creativecommons.org/licenses/by-nc-sa/4.0/)
-[![Version](https://img.shields.io/badge/version-1.3.1-blue)](https://github.com/Alexandre1116/Obsidian-vault-api/releases)
+[![Version](https://img.shields.io/badge/version-1.3.2-blue)](https://github.com/Alexandre1116/Obsidian-vault-api/releases)
 [![Obsidian](https://img.shields.io/badge/Obsidian-1.4.4%2B-purple)](https://obsidian.md)
 
-> v1.3.1 hardens the local server and requires Obsidian 1.4.4 or newer. v1.3.0 added separate CLI and app targets for Claude, ChatGPT app / Codex, and Google Antigravity.
+> v1.3.2 updates bundled dependencies with known security vulnerabilities. v1.3.1 hardened the local server and requires Obsidian 1.4.4 or newer. v1.3.0 added separate CLI and app targets for Claude, ChatGPT app / Codex, and Google Antigravity.
 
 Vault API runs a local [Model Context Protocol](https://modelcontextprotocol.io/) server inside Obsidian. MCP clients can read, write, search, and manage files in the open vault through HTTP and Server-Sent Events (SSE).
 
@@ -190,6 +190,12 @@ The unit tests cover pure path, command, image, MIME, client-config, frontmatter
 Maintainer release instructions are in [`docs/RELEASING.md`](docs/RELEASING.md).
 
 ## Changelog
+
+### v1.3.2
+
+- Updated `zod`, which is bundled in the plugin, from 4.4.3 to 4.6.7. Versions before 4.6.6 could exhaust memory while validating oversized arrays ([GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5)).
+- Updated `@modelcontextprotocol/sdk` from 1.29.0 to 1.32.3, along with `body-parser`, `cross-spawn`, `iconv-lite`, `proxy-addr` and `qs`, to pick up security fixes.
+- No changes to tools, endpoints, or settings.
 
 ### v1.3.1
 
